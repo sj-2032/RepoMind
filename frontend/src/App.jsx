@@ -42,21 +42,28 @@ async function handleAnalyze() {
   setRepoData(null);
 
   try {
-    const response = await axios.get(`${API_URL}/parse_repo`, {
-      params: {
-        url: repoUrl
-      }
+    const [infoResponse, treeResponse] = await Promise.all([
+      axios.get(`${API_URL}/repo_info`, {
+        params: { url: repoUrl }
+      }),
+
+      axios.get(`${API_URL}/repo_tree`, {
+        params: { url: repoUrl }
+      })
+    ]);
+
+    setRepoData({
+      info: infoResponse.data,
+      tree: treeResponse.data
     });
 
-    if (response.data.error) {
-      setMessage(response.data.error);
-    } else {
-      setRepoData(response.data);
-      setMessage("Repository URL parsed successfully!");
-    }
+    setMessage("Repository analyzed successfully!");
 
   } catch (error) {
-    setMessage("Something went wrong. Please check your backend.");
+    const detail = error.response?.data?.detail;
+
+    setMessage(detail || "Something went wrong. Please check your backend.");
+
   } finally {
     setLoading(false);
   }
@@ -83,30 +90,58 @@ async function handleAnalyze() {
           and ask questions about any GitHub project.
         </p>
 
-        <div className="input-box">
-          <input
-            type="text"
-            placeholder="Paste GitHub repository URL..."
-            value={repoUrl}
-            onChange={(e) => setRepoUrl(e.target.value)}
-          />
+       
+         <form onSubmit={(e) => {
+    e.preventDefault();
+    handleAnalyze();
+  }}
+  className="input-box"
+>
+  <input
+    type="text"
+    placeholder="Paste GitHub repository URL..."
+    value={repoUrl}
+    onChange={(e) => setRepoUrl(e.target.value)}
+  />
 
-          <button onClick={handleAnalyze} disabled={loading}>
-            {loading ? "Processing..." : "Analyze Repository"}
-          </button>
-        </div>
+  <button type="submit" disabled={loading}>
+    {loading ? "Processing..." : "Analyze Repository"}
+  </button>
+</form>
+
+
 
         {loading && <p>Processing repository...</p>}
 
         {message && <p className="message">{message}</p>}
 
-        {repoData && (
-         <div>
-          <h3>Repository Details</h3>
-          <p>Owner: {repoData.owner}</p>
-          <p>Repository: {repoData.repo}</p>
-        </div>
-         )}
+       {repoData && (
+         <div className="repo-details">
+
+           <h3>{repoData.info.full_name}</h3>
+
+           <p>{repoData.info.description}</p>
+
+           <p>Stars: {repoData.info.stars}</p>
+
+           <p>Forks: {repoData.info.forks}</p>
+
+           <p>Language: {repoData.info.language}</p>
+
+           <p>Default Branch: {repoData.info.default_branch}</p>
+
+           <h3>Source Files</h3>
+
+           <p>
+             Total Source Files: {repoData.tree.total_source_files}
+           </p>
+
+           {repoData.tree.source_files.slice(0, 20).map((file) => (
+             <p key={file}>{file}</p>
+           ))}
+
+  </div>
+)}
       </main>
 
       <footer>

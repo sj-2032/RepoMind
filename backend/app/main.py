@@ -1,4 +1,6 @@
 import httpx
+import base64
+from urllib.parse import quote
 from fastapi import FastAPI,HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -256,3 +258,90 @@ async def repo_tree(url: str):
             status_code=502,
             detail="Unable to connect to GitHub"
         )
+
+    # a new endpoint to get the content of a file in a github repo using the github api
+
+@app.get("/repo_file")
+async def repo_file(url: str, path: str):
+
+    # Step 1:Extract owner and repo
+    result = parse_github_url(url)
+
+    if result is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid GitHub repository URL"
+        )
+
+    owner = result["owner"]
+    repo = result["repo"]
+
+    # Step 2: Fetch repository metadata
+    repo_api_url = f"https://api.github.com/repos/{owner}/{repo}"
+
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+
+            repo_response = await client.get(repo_api_url)
+
+            if repo_response.status_code == 404:
+                raise HTTPException(404, "Repository not found")
+
+            if repo_response.status_code == 403:
+                raise HTTPException(403, "GitHub API rate limit exceeded or access denied")
+
+            if repo_response.status_code != 200:
+                raise HTTPException(502, "GitHub API request failed")
+
+            repo_data = repo_response.json()
+
+            branch = repo_data["default_branch"]
+
+            # Step 3:Construct Contents API URL
+            encoded_path = quote(path, safe="/")
+            encoded_branch = quote(branch, safe="")
+
+            file_url = (
+                f"https://api.github.com/repos/{owner}/{repo}"
+                f"/contents/{encoded_path}?ref={encoded_branch}"
+            )
+
+            # Step 4: Fetch file information
+            file_response = await client.get(file_url)
+
+            if file_response.status_code == 404:
+                raise HTTPException(404, "File not found")
+
+            if file_response.status_code == 403:
+                raise HTTPException(403, "GitHub API rate limit exceeded or access denied")
+
+            if file_response.status_code != 200:
+                raise HTTPException(502, "Unable to fetch file")
+
+            file_data = file_response.json()
+
+            if file_data.get("type") != "file":
+                raise HTTPException(400, "The requested path is not a file")
+
+            if file_data.get("encoding") != "base64" or not file_data.get("content"):
+                raise HTTPException(413, "File content unavailable through this API response")
+
+            # Step 5: Decode Base64 content
+            content = base64.b64decode(file_data["content"]).decode("utf-8")
+
+            return {
+                "repository": repo_data["full_name"],
+                "file_name": file_data["name"],
+                "path": file_data["path"],
+                "content": content
+            }
+
+    except httpx.TimeoutException:
+        raise HTTPException(504, "GitHub API request timed out")
+
+    except httpx.RequestError:
+        raise HTTPException(502, "Unable to connect to GitHub")
+
+    except UnicodeDecodeError:
+        raise HTTPException(415, "File is not valid UTF-8 text")
+
