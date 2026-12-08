@@ -1,4 +1,5 @@
-from fastapi import FastAPI
+import httpx
+from fastapi import FastAPI,HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 app = FastAPI(title="RepoMind API")
@@ -66,9 +67,192 @@ def get_user(user_id: int):
 def search(keyword: str):
     return {"keyword": keyword, "message": "Search request received"}
 
-@app.get("/parse_repo")
-def parse_repo(url: str):
+
+#use github public api to get the repo info and return it as json
+
+@app.get("/repo_info")
+async def repo_info(url: str):
+
     result = parse_github_url(url)
+
     if result is None:
-        return {"error": "Invalid GitHub repository URL"}
-    return result
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid GitHub repository URL"
+        )
+
+    owner=result["owner"]
+    repo=result["repo"]
+
+    github_url=f"https://api.github.com/repos/{owner}/{repo}"
+
+    async with httpx.AsyncClient(timeout=15) as client:
+
+        response = await client.get(github_url)
+
+    if response.status_code==404:
+        raise HTTPException(
+            status_code=404,
+            detail="Repository not found"
+        )
+
+    if response.status_code == 403:
+        raise HTTPException(
+            status_code=403,
+            detail="GitHub API rate limit exceeded or access denied"
+        )
+
+    if response.status_code != 200:
+        raise HTTPException(
+            status_code=502,
+            detail="GitHub API request failed"
+        )
+
+    data = response.json()
+
+    return {
+    "name": data["name"],
+    "full_name": data["full_name"],
+    "description": data.get("description") or "No description provided",
+    "html_url": data["html_url"],
+    "stars": data["stargazers_count"],
+    "forks": data["forks_count"],
+    "language": data.get("language") or "Unknown",
+    "default_branch": data["default_branch"],
+    "created_at": data["created_at"],
+    "updated_at": data["updated_at"]
+}
+
+
+@app.get("/repo_tree")
+async def repo_tree(url: str):
+
+    # Step 1: Extract owner and repo from GitHub URL
+    result = parse_github_url(url)
+
+    if result is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid GitHub repository URL"
+        )
+
+    owner = result["owner"]
+    repo = result["repo"]
+
+    # Step 2: Fetch repository metadata to get default branch
+    repo_api_url = f"https://api.github.com/repos/{owner}/{repo}"
+
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+
+            repo_response = await client.get(repo_api_url)
+
+            if repo_response.status_code == 404:
+                raise HTTPException(
+                    status_code=404,
+                    detail="Repository not found"
+                )
+
+            if repo_response.status_code == 403:
+                raise HTTPException(
+                    status_code=403,
+                    detail="GitHub API rate limit exceeded or access denied"
+                )
+
+            if repo_response.status_code != 200:
+                raise HTTPException(
+                    status_code=502,
+                    detail="GitHub API request failed"
+                )
+
+            repo_data = repo_response.json()
+
+            # Get the default branch
+            branch = repo_data["default_branch"]
+
+            # Step 3: Construct Git Trees API URL
+            tree_url = f"https://api.github.com/repos/{owner}/{repo}/git/trees/{branch}?recursive=1"
+
+            # Step 4: Fetch the complete repository tree
+            tree_response = await client.get(tree_url)
+
+            if tree_response.status_code == 404:
+                raise HTTPException(
+                    status_code=404,
+                    detail="Repository tree or branch not found"
+                )
+
+            if tree_response.status_code == 403:
+                raise HTTPException(
+                    status_code=403,
+                    detail="GitHub API rate limit exceeded or access denied"
+                )
+
+            if tree_response.status_code != 200:
+                raise HTTPException(
+                    status_code=502,
+                    detail="Unable to fetch repository tree"
+                )
+
+            # Step 5: Convert JSON response into Python dictionary
+            tree_data = tree_response.json()
+
+            # Step 6: Extract files and folders
+            tree = tree_data["tree"]
+            
+            source_extensions = (
+                ".py", ".js", ".jsx", ".ts", ".tsx",
+                ".java", ".cpp", ".c", ".h", ".hpp",
+                ".go", ".rs", ".php", ".rb"
+            )
+            
+            ignored_dirs = {
+                "node_modules",
+                "venv",
+                "__pycache__",
+                ".git",
+                "dist",
+                "build"
+            }
+
+            source_files = []
+            
+            for item in tree:
+            
+                if item["type"] != "blob":
+                    continue
+            
+                path = item["path"]
+            
+                if not path.endswith(source_extensions):
+                    continue
+            
+                parts = path.split("/")
+            
+                if any(folder in ignored_dirs for folder in parts[:-1]):
+                    continue
+            
+                source_files.append(path)
+        
+            
+            return {
+                "repository": repo_data["full_name"],
+                "branch": branch,
+                "total_items": len(tree),
+                "total_source_files": len(source_files),
+                "truncated": tree_data["truncated"],
+                "source_files": source_files,
+                "tree": tree
+            }
+
+    except httpx.TimeoutException:
+        raise HTTPException(
+            status_code=504,
+            detail="GitHub API request timed out"
+        )
+
+    except httpx.RequestError:
+        raise HTTPException(
+            status_code=502,
+            detail="Unable to connect to GitHub"
+        )
