@@ -8,6 +8,9 @@ function App() {
   const [repoUrl, setRepoUrl] = useState("");
   const [message, setMessage] = useState("");
   const [backendStatus, setBackendStatus] = useState("Checking...");
+  const[repoData, setRepoData] = useState(null);
+  const[loading, setLoading] = useState(false);
+  
 
   // Check backend connection when page loads
   useEffect(() => {
@@ -26,23 +29,38 @@ function App() {
     checkBackend();
   }, []);
 
-  // Handle repository analysis button
-  async function handleAnalyze() {
-    if (!repoUrl.trim()) {
-      setMessage("Please enter a GitHub repository URL.");
-      return;
-    }
-
-    try {
-      const response = await axios.get(`${API_URL}/health`);
-
-      if (response.data.status === "healthy") {
-        setMessage("Backend connected! Repository analysis will be added next.");
-      }
-    } catch (error) {
-      setMessage("Cannot connect to backend. Check if FastAPI is running.");
-    }
+  // Handle repository analysis button(updated)
+  
+async function handleAnalyze() {
+  if (!repoUrl.trim()) {
+    setMessage("Please enter a GitHub repository URL.");
+    return;
   }
+
+  setLoading(true);
+  setMessage("");
+  setRepoData(null);
+
+  try {
+    const response = await axios.get(`${API_URL}/parse_repo`, {
+      params: {
+        url: repoUrl
+      }
+    });
+
+    if (response.data.error) {
+      setMessage(response.data.error);
+    } else {
+      setRepoData(response.data);
+      setMessage("Repository URL parsed successfully!");
+    }
+
+  } catch (error) {
+    setMessage("Something went wrong. Please check your backend.");
+  } finally {
+    setLoading(false);
+  }
+}
 
   return (
     <div className="app">
@@ -73,18 +91,29 @@ function App() {
             onChange={(e) => setRepoUrl(e.target.value)}
           />
 
-          <button onClick={handleAnalyze}>
-            Analyze Repository
+          <button onClick={handleAnalyze} disabled={loading}>
+            {loading ? "Processing..." : "Analyze Repository"}
           </button>
         </div>
 
+        {loading && <p>Processing repository...</p>}
+
         {message && <p className="message">{message}</p>}
+
+        {repoData && (
+         <div>
+          <h3>Repository Details</h3>
+          <p>Owner: {repoData.owner}</p>
+          <p>Repository: {repoData.repo}</p>
+        </div>
+         )}
       </main>
 
       <footer>
         Built with React + FastAPI
       </footer>
     </div>
+    
   );
 }
 

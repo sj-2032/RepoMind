@@ -3,7 +3,7 @@ backend/venv/
 venv/
 
 # Python cache
-_pycache_/
+__pycache_/
 *.pyc
 
 # Node dependencies
